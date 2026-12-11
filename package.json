@@ -1,0 +1,16 @@
+{
+  "name": "soccer-judges",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Type something in and a panel of AI judges talks it through and scores it out of ten",
+  "scripts": {
+    "dev": "node scripts/server.mjs",
+    "start": "node scripts/server.mjs",
+    "build": "node --check scripts/server.mjs && node --check scripts/judge.mjs && node --check scripts/ai.mjs",
+    "lint": "node --check scripts/server.mjs && node --check scripts/judge.mjs && node --check scripts/ai.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0"
+  }
+}

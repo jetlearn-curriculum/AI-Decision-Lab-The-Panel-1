@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Soccer Judges</title>
   <meta name="description" content="Type something in and a panel of AI judges talks it through and scores it out of ten">
+  <meta property="og:title" content="Soccer Judges">
+  <meta property="og:description" content="Type something in and a panel of AI judges talks it through and scores it out of ten">
   <meta name="theme-color" content="#14213d">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -170,6 +172,7 @@
     .av-head { transform-origin: 50% 92%; animation: sway 6s ease-in-out infinite; animation-delay: var(--delay, 0s); }
     .av-eyes { transform-origin: center; animation: blink 5.4s infinite; animation-delay: var(--delay, 0s); }
     .av-prop { transform-origin: 30% 100%; }
+    .av-mouth-open { transform-box: fill-box; transform-origin: 50% 25%; transition: transform 65ms ease-out; transform: scale(var(--mouth-x, 1), var(--mouth-y, 1)); }
     .figure.mouth-open .av-mouth-open { display: inline; }
     .figure.mouth-open .av-mouth-closed { display: none; }
     .seat.talking .av-head { animation: talk 0.5s ease-in-out infinite; }
@@ -215,6 +218,12 @@
     @media (prefers-reduced-motion: reduce) {
       .figure *, .seat, .scorecard, .ticket { animation: none !important; }
     }
+
+    .demo { margin: 28px 0 -8px; padding: 16px 18px; background: #fff4c2; border: 2px solid var(--ink); border-radius: 14px; font-size: 15px; line-height: 1.45; }
+    .demo p { margin: 0; }
+    .demo-list { display: grid; gap: 8px; margin-top: 12px; }
+    .demo-list button { cursor: pointer; text-align: left; font: 15px/1.4 var(--body); color: var(--ink); background: #fff; border: 2px solid #e2cf7d; border-radius: 10px; padding: 9px 12px; }
+    .demo-list button:hover { border-color: var(--ink); }
   </style>
 </head>
 <body>
@@ -445,17 +454,65 @@
       return (text.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [text]).map((s) => s.trim()).filter(Boolean);
     }
 
-    function startMouth(seat) {
-      stopMouth(seat);
-      const flap = () => {
-        seat.figure.classList.toggle('mouth-open');
-        seat.mouthTimer = setTimeout(flap, 90 + Math.random() * 110);
-      };
-      flap();
-    }
-    function stopMouth(seat) {
+    function clearMouthTimers(seat) {
       clearTimeout(seat.mouthTimer);
+      if (seat.mouthQueue) {
+        seat.mouthQueue.forEach(clearTimeout);
+        seat.mouthQueue = [];
+      }
+    }
+
+    function stopMouth(seat) {
+      clearMouthTimers(seat);
       seat.figure.classList.remove('mouth-open');
+      seat.figure.style.removeProperty('--mouth-x');
+      seat.figure.style.removeProperty('--mouth-y');
+    }
+
+    // Breaks a word into rough vowel beats so the mouth opens per syllable
+    // and shapes slightly differently for round (o/u) vs wide (a/e/i) sounds.
+    function mouthBeatsFor(word) {
+      const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+      const vowels = clean.match(/[aeiouy]+/g) || ['a'];
+      return vowels.slice(0, 4).map((v) => {
+        if (/[ou]/.test(v)) return [0.82, 1.15];
+        if (/[aei]/.test(v)) return [1.18, 0.85];
+        return [1, 1];
+      });
+    }
+
+    // Pulses the avatar mouth in sync with a single spoken word, closing cleanly
+    // at the end of the word (and staying closed across punctuation pauses).
+    function speakWordMouth(seat, word, rate = 1) {
+      clearMouthTimers(seat);
+      seat.mouthQueue = [];
+      if (!word || !/[a-z0-9]/i.test(word)) {
+        seat.figure.classList.remove('mouth-open');
+        return;
+      }
+
+      const beats = mouthBeatsFor(word);
+      const hasPause = /[,.;:!?—–-]$/.test(word);
+      const stepMs = Math.max(85, Math.round(145 / Math.max(0.6, rate)));
+      const openMs = Math.round(stepMs * 0.68);
+      let cursor = 0;
+
+      beats.forEach(([mx, my], i) => {
+        seat.mouthQueue.push(setTimeout(() => {
+          seat.figure.style.setProperty('--mouth-x', String(mx));
+          seat.figure.style.setProperty('--mouth-y', String(my));
+          seat.figure.classList.add('mouth-open');
+        }, cursor));
+
+        const closeAt = cursor + openMs;
+        const isLast = i === beats.length - 1;
+        if (beats.length > 1 || hasPause || isLast) {
+          seat.mouthQueue.push(setTimeout(() => {
+            seat.figure.classList.remove('mouth-open');
+          }, closeAt));
+        }
+        cursor += stepMs;
+      });
     }
 
     // Says one sentence, adding its words to the bubble as it goes.
@@ -470,6 +527,7 @@
       return new Promise((resolve) => {
         let finished = false;
         let typing;
+        let safety;
         const done = () => {
           if (finished) return;
           finished = true;
@@ -482,11 +540,17 @@
         };
         stopNow.add(done);
 
-        // Without a voice: type the words at reading speed.
+        // Without a voice: type the words at reading speed and sync mouth per word.
         if (!voicesOn || !canSpeak || !voiceFor.get(seat)) {
-          startMouth(seat);
-          typing = setInterval(() => (shown >= words.length ? done() : show(shown + 1)), 170);
-          var safety = setTimeout(done, 400 + words.length * 200);
+          const advance = () => {
+            if (shown >= words.length) return done();
+            const word = words[shown];
+            show(shown + 1);
+            speakWordMouth(seat, word, 1);
+          };
+          advance();
+          typing = setInterval(advance, 190);
+          safety = setTimeout(done, 500 + words.length * 220);
           return;
         }
 
@@ -497,21 +561,38 @@
         line.pitch = style.pitch || [0.95, 1.0, 1.08][seat.index % 3];
         line.rate = style.rate || [1.05, 0.97, 1.1][seat.index % 3];
 
-        // Some voices say exactly which word they are on. Others do not, so
-        // the words also move along by time, at the voice's speed.
+        let usedBoundary = false;
+
+        // When the browser tells us the exact word boundary, lock both the
+        // text reveal and mouth syllables directly to the spoken audio.
         line.onboundary = (e) => {
           if (e.name && e.name !== 'word') return;
-          show(sentence.slice(0, e.charIndex).split(/\s+/).filter(Boolean).length + 1);
+          if (!usedBoundary) {
+            usedBoundary = true;
+            clearInterval(typing);
+          }
+          const idx = sentence.slice(0, e.charIndex).split(/\s+/).filter(Boolean).length;
+          show(idx + 1);
+          const tail = sentence.slice(e.charIndex).match(/^\S+/);
+          speakWordMouth(seat, (tail && tail[0]) || words[idx] || '', line.rate);
         };
         line.onstart = () => {
-          startMouth(seat);
-          const msPerWord = 330 / line.rate;
-          typing = setInterval(() => { if (shown < words.length - 1) show(shown + 1); }, msPerWord);
+          // Fallback word cadence until onboundary fires (for voices without boundary events).
+          const msPerWord = 310 / line.rate;
+          const stepFallback = () => {
+            if (usedBoundary || shown >= words.length - 1) return;
+            const word = words[shown];
+            show(shown + 1);
+            speakWordMouth(seat, word, line.rate);
+          };
+          stepFallback();
+          typing = setInterval(stepFallback, msPerWord);
         };
+        line.onpause = () => stopMouth(seat);
         line.onend = done;
         line.onerror = done;
         // Never wait for ever, in case the browser forgets to say it finished.
-        var safety = setTimeout(done, 2500 + sentence.length * 110);
+        safety = setTimeout(done, 2500 + sentence.length * 110);
         speechSynthesis.speak(line);
       });
     }
@@ -609,8 +690,10 @@
       thinking();
       stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
+      const forceDemo = new URLSearchParams(location.search).get('demo') === '1';
+
       try {
-        const res = await fetch('./api/judge', {
+        const res = await fetch(forceDemo ? './api/judge?demo=1' : './api/judge', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ submission }),
@@ -640,12 +723,60 @@
       }
     }
 
+    async function initDemoMode() {
+      try {
+        const forceDemo = new URLSearchParams(location.search).get('demo') === '1';
+        const modeRes = await fetch('./api/mode', { cache: 'no-store' });
+        const mode = modeRes.ok ? await modeRes.json() : { demo: false };
+        const isDemo = forceDemo || mode.demo;
+
+        const demoRes = await fetch('./demo.json', { cache: 'no-store' });
+        if (!demoRes.ok) return;
+        const demo = await demoRes.json();
+        const samples = demo.topics?.[0]?.samples || [];
+        if (!samples.length) return;
+
+        const card = document.getElementById('cue-card');
+        const panel = make('div', 'demo');
+        const intro = make('p');
+        if (isDemo) {
+          intro.appendChild(make('strong', '', 'Demo mode. '));
+          intro.appendChild(document.createTextNode(
+            `No API key is needed here—these are real answers recorded on ${demo.recorded}. Pick an example below, then press ${BUTTON_WORDS}.`
+          ));
+        } else {
+          intro.appendChild(make('strong', '', 'Try an example. '));
+          intro.appendChild(document.createTextNode(
+            `Pick a sample opinion below to fill the box, or type your own and press ${BUTTON_WORDS}.`
+          ));
+        }
+        panel.appendChild(intro);
+
+        const list = make('div', 'demo-list');
+        for (const s of samples) {
+          const b = make('button', '', s.submission);
+          b.type = 'button';
+          b.addEventListener('click', () => {
+            box.value = s.submission;
+            box.focus();
+          });
+          list.appendChild(b);
+        }
+        panel.appendChild(list);
+        card.parentElement.insertBefore(panel, card);
+      } catch {
+        // Ignore if demo.json is unavailable.
+      }
+    }
+
     // The judge on the stage come from config.json, so a change there
     // shows up here too.
     fetch('./config.json', { cache: 'no-store' })
       .then((r) => r.json())
       .then((config) => buildSeats([config.judge]))
       .catch(() => { /* no stage without the config, but the box still works */ });
+
+    initDemoMode();
 
     sendBtn.addEventListener('click', askTheJudge);
     // Ctrl+Enter (or Cmd+Enter on a Mac) sends it, so a fast typer never has

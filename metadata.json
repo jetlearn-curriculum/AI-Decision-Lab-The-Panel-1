@@ -1,0 +1,8 @@
+{
+  "name": "Soccer Judges",
+  "description": "Type something in and a panel of AI judges talks it through and scores it out of ten",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ],
+  "requestFramePermissions": []
+}

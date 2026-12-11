@@ -14,52 +14,93 @@
 // rewrite the inside of askAI below. Keep the shape the same: a prompt goes
 // in, text comes out. Nothing else in the project will notice the change.
 
-const MODEL = process.env.AI_MODEL || 'gemini-3.5-flash-lite';
-const GEMINI_URL = process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta/models';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+
+const envModel = process.env.AI_MODEL?.trim();
+const MODEL = envModel && /^(models\/)?gemini-/i.test(envModel) ? envModel : 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let cachedClient = null;
+let cachedKey = null;
+
+function getClient(key) {
+  if (!cachedClient || cachedKey !== key) {
+    cachedKey = key;
+    cachedClient = new GoogleGenAI({
+      apiKey: key,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedClient;
+}
+
 // Asks once. Returns the answer, or says the AI was too busy to answer.
-async function askOnce(prompt, key) {
-  const res = await fetch(`${GEMINI_URL}/${MODEL}:generateContent`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    }),
-    // An AI that never answers would leave the page spinning for ever.
-    // Thirty seconds is plenty for a short answer.
-    signal: AbortSignal.timeout(30000),
-  });
+async function askOnce(prompt, key, model) {
+  const ai = getClient(key);
+  let timer;
+  try {
+    const params = {
+      model,
+      contents: prompt,
+    };
+    if (/gemini-4-/i.test(model)) {
+      params.config = { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+    }
+    const response = await Promise.race([
+      ai.models.generateContent(params),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('TIMEOUT')), 15000);
+      }),
+    ]);
 
-  // 429 means our key has asked too many questions this minute.
-  // 500 and 503 mean the AI company's computers are overloaded. That
-  // happens to everyone sometimes, and it usually passes in seconds.
-  if (res.status === 429 || res.status === 500 || res.status === 503) {
-    console.error(`The AI was busy (error ${res.status}): ${(await res.text()).slice(0, 300)}`);
-    return { busy: true };
+    const text = response.text || '';
+    if (!text.trim()) throw new Error('The AI sent back an empty answer.');
+    return { text };
+  } catch (err) {
+    const status = err?.status;
+    const msg = err?.message || String(err);
+    if (
+      msg === 'TIMEOUT' ||
+      status === 429 ||
+      status === 500 ||
+      status === 503 ||
+      /\b(429|500|503)\b|RESOURCE_EXHAUSTED|UNAVAILABLE/i.test(msg)
+    ) {
+      console.error(`The AI was busy (${model}): ${msg.slice(0, 300)}`);
+      return { busy: true };
+    }
+    throw new Error(`The AI answered with an error: ${msg.slice(0, 200)}`);
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) {
-    throw new Error(`The AI answered with error ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  }
-
-  const data = await res.json();
-  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-  if (!text.trim()) throw new Error('The AI sent back an empty answer.');
-  return { text };
 }
 
 export async function askAI(prompt) {
-  const key = process.env.GEMINI_API_KEY;
+  const key =
+    process.env.GEMINI_API_KEY_2?.trim() ||
+    process.env.GEMINI_API_KEY2?.trim() ||
+    process.env['GEMINI_API_KEY 2']?.trim() ||
+    process.env.GEMINI_API_KEY?.trim();
   if (!key) {
     throw new Error('The GEMINI_API_KEY secret is missing, so the judges cannot think. See the README.');
   }
 
-  // A busy AI often frees up a moment later, so try three times, waiting
-  // a little longer each time, before giving up.
-  const waits = [0, 3000, 8000];
-  for (const wait of waits) {
-    if (wait) await sleep(wait);
-    const answer = await askOnce(prompt, key);
+  // Try the primary model first, and fall back to gemini-3.1-flash-lite if busy or slow.
+  const attempts = [
+    { model: MODEL, wait: 0 },
+    ...(MODEL !== FALLBACK_MODEL ? [{ model: FALLBACK_MODEL, wait: 0 }] : []),
+    { model: FALLBACK_MODEL, wait: 2000 },
+    { model: MODEL, wait: 2000 },
+  ];
+  for (const attempt of attempts) {
+    if (attempt.wait) await sleep(attempt.wait);
+    const answer = await askOnce(prompt, key, attempt.model);
     if (!answer.busy) return answer.text;
   }
 
