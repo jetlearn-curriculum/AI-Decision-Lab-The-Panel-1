@@ -28,31 +28,17 @@ This time somebody types and wants an answer straight away. So something has to 
 | `scripts/ai.mjs` | The only file that talks to the AI. If the AI or the hosting ever changes, this is the only file that changes. |
 | `.env` | Your secret key. You make this file yourself, and it never gets uploaded. |
 
-## Run it on your own computer
+## Run it in Google AI Studio
 
-You need Node.js 22 or newer. Type `node --version` in a terminal to check.
-
-1. Press **Use this template** at the top of this page to make your own copy. Then get it onto your computer: press the green **Code** button and choose **Download ZIP**, and unzip it.
-2. In the project folder, make a file called `.env` with one line in it:
-
-   ```
-   GEMINI_API_KEY=paste-your-key-here
-   ```
-
-   There is an example in `.env.example`. The `.gitignore` file stops `.env` from ever being uploaded.
-
-3. In a terminal, in the project folder, run:
-
-   ```
-   node --env-file=.env scripts/server.mjs
-   ```
-
-4. Open **http://localhost:3000** in your browser.
-5. Type an opinion and press **Ask the judge**.
-
-To stop the server, click in the terminal and press **Ctrl+C**.
-
-Nothing to install. It only uses what comes with Node.js.
+1. **Import into Google AI Studio:**
+   - In Google AI Studio, select **Import from GitHub** and provide the repository URL (or fork / template copy).
+2. **Link your Gemini API key:**
+   - Open the **Settings > Secrets** panel in AI Studio.
+   - Add your `GEMINI_API_KEY` (or select your account's Gemini key).
+3. **Try the judges:**
+   - The server boots automatically in the AI Studio preview window.
+   - Type an opinion and press **Ask the judge**!
+   - You can also test with the clickable example opinions in Demo mode even before attaching a key.
 
 ## Change the judge
 
@@ -92,6 +78,6 @@ These gaps are on purpose. Each one is fixed in a later project. If you notice o
 - **Soccer is written into the page.** The heading, the intro and the example in the box all say soccer. Project 7 moves all of that into `config.json` so the same code works for any topic.
 - **Odd input gets a score anyway.** One word, nonsense, or a question instead of an opinion still gets a number. Project 8 teaches the judges to ask for more instead.
 - **Nobody has checked the judge is fair.** Project 9 adds a set of test opinions with the scores they should get.
-- **It only runs on your computer.** It is not online yet. Project 9 puts it on the internet.
+- **It only runs in AI Studio.** It is not published as a standalone website yet. Project 9 puts it on the internet.
 
 Part of the JetLearn **AI Architects** course, Project 5.
